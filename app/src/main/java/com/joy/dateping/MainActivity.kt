@@ -49,6 +49,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         buildUi()
         requestNotifPermIfNeeded()
+        AlarmScheduler.rescheduleAll(this)
         reloadEvents()
     }
 
@@ -223,7 +224,13 @@ class MainActivity : Activity() {
         box.addView(makeText("ধরন বাছুন:", 13f, "#64748B", bold = true).apply { setPadding(0, dp(10), 0, dp(6)) })
         val catBtns = ArrayList<Button>()
         val catRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val catLabels = listOf("🎂 জন্মদিন", "📌 কাজ", "💐 বার্ষিকী", "📅 অন্য")
+        val catLabels = listOf("🎂 জন্মদিন", "📌 কাজ", "💐 বার্ষিকী", "✏️ কাস্টম")
+
+        val etCustomCat = EditText(this).apply {
+            hint = "কাস্টম ধরনের নাম লিখুন (যেমন: পূজা, পরীক্ষা)"
+            setText(existing?.customCategory ?: "")
+            visibility = if (selCat == 3) View.VISIBLE else View.GONE
+        }
 
         val cbRepeat = CheckBox(this).apply {
             text = "প্রতি বছর রিপিট হবে (জন্মদিন/বার্ষিকী)"
@@ -236,6 +243,7 @@ class MainActivity : Activity() {
                 catBtns[i].setBackgroundColor(Color.parseColor(if (active) "#2563EB" else "#E2E8F0"))
                 catBtns[i].setTextColor(Color.parseColor(if (active) "#FFFFFF" else "#1E293B"))
             }
+            etCustomCat.visibility = if (selCat == 3) View.VISIBLE else View.GONE
         }
         for (i in catLabels.indices) {
             val b = Button(this).apply {
@@ -256,6 +264,7 @@ class MainActivity : Activity() {
         }
         refreshCatBtns()
         box.addView(catRow)
+        box.addView(etCustomCat, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
 
         // Date & Time pickers
         val dtRow = LinearLayout(this).apply {
@@ -317,11 +326,17 @@ class MainActivity : Activity() {
         refreshRemBtns()
         box.addView(remRow)
 
+        // Independent Alarm Mode & Notification Mode checkboxes (pick one or both)
         val cbAlarm = CheckBox(this).apply {
-            text = "অ্যালার্ম মোড (রিংটোন ও ভাইব্রেশন বাজবে)"
+            text = "⏰ অ্যালার্ম মোড (রিংটোন ও ভাইব্রেশন বাজবে)"
             isChecked = existing?.isAlarm ?: false
         }
+        val cbNotify = CheckBox(this).apply {
+            text = "🔔 নোটিফিকেশন মোড (সাউন্ডসহ নোটিফিকেশন)"
+            isChecked = existing?.isNotify ?: true
+        }
         box.addView(cbAlarm, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        box.addView(cbNotify)
         box.addView(cbRepeat)
 
         scroll.addView(box)
@@ -335,6 +350,13 @@ class MainActivity : Activity() {
                     Toast.makeText(this, "দয়া করে একটি নাম বা বিবরণ লিখুন", Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
+                val wantAlarm = cbAlarm.isChecked
+                val wantNotify = cbNotify.isChecked
+                if (!wantAlarm && !wantNotify) {
+                    Toast.makeText(this, "অন্তত অ্যালার্ম অথবা নোটিফিকেশন বেছে নিন", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val customCat = if (selCat == 3) etCustomCat.text.toString().trim() else ""
                 val note = etNote.text.toString().trim()
                 val ev = if (existing == null) {
                     DateEvent(
@@ -342,13 +364,15 @@ class MainActivity : Activity() {
                         title = title,
                         note = note,
                         category = selCat,
+                        customCategory = customCat,
                         year = selYear,
                         month = selMonth,
                         day = selDay,
                         hour = selHour,
                         minute = selMin,
                         remindMode = selRemindMode,
-                        isAlarm = cbAlarm.isChecked,
+                        isAlarm = wantAlarm,
+                        isNotify = wantNotify,
                         repeatYearly = cbRepeat.isChecked,
                         done = false
                     ).also { allEvents.add(it) }
@@ -357,13 +381,15 @@ class MainActivity : Activity() {
                         this.title = title
                         this.note = note
                         this.category = selCat
+                        this.customCategory = customCat
                         this.year = selYear
                         this.month = selMonth
                         this.day = selDay
                         this.hour = selHour
                         this.minute = selMin
                         this.remindMode = selRemindMode
-                        this.isAlarm = cbAlarm.isChecked
+                        this.isAlarm = wantAlarm
+                        this.isNotify = wantNotify
                         this.repeatYearly = cbRepeat.isChecked
                         this.done = false
                     }
@@ -494,8 +520,13 @@ class MainActivity : Activity() {
                 1 -> "১ দিন আগে"
                 else -> "আগের দিন + ওই দিন"
             }
-            val typeStr = if (e.isAlarm) "⏰ অ্যালার্ম" else "🔔 নোটিফিকেশন"
-            val dateLine = "${EventStore.formatDate(e.year, e.month, e.day)} • ${EventStore.formatTime(e.hour, e.minute)}"
+            val typeStr = when {
+                e.isAlarm && e.isNotify -> "⏰ অ্যালার্ম + 🔔 নোটিফিকেশন"
+                e.isAlarm -> "⏰ অ্যালার্ম"
+                else -> "🔔 নোটিফিকেশন"
+            }
+            val catTag = if (e.category == 3 && e.customCategory.isNotBlank()) " • ${e.customCategory}" else ""
+            val dateLine = "${EventStore.formatDate(e.year, e.month, e.day)} • ${EventStore.formatTime(e.hour, e.minute)}$catTag"
             val sub1 = makeText(dateLine, 12f, "#94A3B8")
             val sub2Text = buildString {
                 append("$remStr • $typeStr")

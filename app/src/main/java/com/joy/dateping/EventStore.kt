@@ -10,7 +10,8 @@ data class DateEvent(
     val id: Long,
     var title: String,
     var note: String,
-    var category: Int, // 0=Birthday, 1=Task, 2=Anniversary, 3=Other
+    var category: Int, // 0=Birthday, 1=Task, 2=Anniversary, 3=Custom
+    var customCategory: String = "",
     var year: Int,
     var month: Int, // 1..12
     var day: Int,   // 1..31
@@ -18,6 +19,7 @@ data class DateEvent(
     var minute: Int,
     var remindMode: Int, // 0=Same day, 1=1 day before, 2=Both
     var isAlarm: Boolean,
+    var isNotify: Boolean = true,
     var repeatYearly: Boolean,
     var done: Boolean = false
 )
@@ -33,19 +35,23 @@ object EventStore {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
+                val isAlarm = o.optBoolean("isAlarm", false)
+                val isNotify = if (o.has("isNotify")) o.optBoolean("isNotify", true) else !isAlarm
                 list.add(
                     DateEvent(
                         id = o.getLong("id"),
                         title = o.getString("title"),
                         note = o.optString("note", ""),
                         category = o.optInt("category", 1),
+                        customCategory = o.optString("customCategory", ""),
                         year = o.getInt("year"),
                         month = o.getInt("month"),
                         day = o.getInt("day"),
                         hour = o.optInt("hour", 9),
                         minute = o.optInt("minute", 0),
                         remindMode = o.optInt("remindMode", 2),
-                        isAlarm = o.optBoolean("isAlarm", false),
+                        isAlarm = isAlarm,
+                        isNotify = isNotify,
                         repeatYearly = o.optBoolean("repeatYearly", false),
                         done = o.optBoolean("done", false)
                     )
@@ -64,6 +70,7 @@ object EventStore {
                 put("title", e.title)
                 put("note", e.note)
                 put("category", e.category)
+                put("customCategory", e.customCategory)
                 put("year", e.year)
                 put("month", e.month)
                 put("day", e.day)
@@ -71,6 +78,7 @@ object EventStore {
                 put("minute", e.minute)
                 put("remindMode", e.remindMode)
                 put("isAlarm", e.isAlarm)
+                put("isNotify", e.isNotify)
                 put("repeatYearly", e.repeatYearly)
                 put("done", e.done)
             }
@@ -92,19 +100,23 @@ object EventStore {
             val testList = ArrayList<DateEvent>()
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
+                val isAlarm = o.optBoolean("isAlarm", false)
+                val isNotify = if (o.has("isNotify")) o.optBoolean("isNotify", true) else !isAlarm
                 testList.add(
                     DateEvent(
                         id = o.optLong("id", System.currentTimeMillis() + i),
                         title = o.getString("title"),
                         note = o.optString("note", ""),
                         category = o.optInt("category", 1),
+                        customCategory = o.optString("customCategory", ""),
                         year = o.getInt("year"),
                         month = o.getInt("month"),
                         day = o.getInt("day"),
                         hour = o.optInt("hour", 9),
                         minute = o.optInt("minute", 0),
                         remindMode = o.optInt("remindMode", 2),
-                        isAlarm = o.optBoolean("isAlarm", false),
+                        isAlarm = isAlarm,
+                        isNotify = isNotify,
                         repeatYearly = o.optBoolean("repeatYearly", false),
                         done = o.optBoolean("done", false)
                     )
@@ -178,14 +190,21 @@ object EventStore {
         0 -> "🎂"
         1 -> "📌"
         2 -> "💐"
-        else -> "📅"
+        else -> "🏷"
+    }
+
+    fun categoryLabel(e: DateEvent): String = when (e.category) {
+        0 -> "জন্মদিন"
+        1 -> "জরুরি কাজ"
+        2 -> "বার্ষিকী"
+        else -> if (e.customCategory.isNotBlank()) e.customCategory else "কাস্টম"
     }
 
     fun categoryLabel(cat: Int): String = when (cat) {
         0 -> "জন্মদিন"
         1 -> "জরুরি কাজ"
         2 -> "বার্ষিকী"
-        else -> "অন্যান্য"
+        else -> "কাস্টম"
     }
 
     fun formatTime(hour: Int, minute: Int): String {

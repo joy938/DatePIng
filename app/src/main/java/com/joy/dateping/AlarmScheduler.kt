@@ -16,7 +16,7 @@ object AlarmScheduler {
         val list = EventStore.loadAll(ctx)
         for (e in list) {
             cancelForEvent(ctx, e.id)
-            if (!e.done) {
+            if (!e.done && (e.isAlarm || e.isNotify)) {
                 scheduleForEvent(ctx, e)
             }
         }
@@ -25,6 +25,7 @@ object AlarmScheduler {
     fun scheduleForEvent(ctx: Context, e: DateEvent) {
         cancelForEvent(ctx, e.id)
         if (e.done) return
+        if (!e.isAlarm && !e.isNotify) return
 
         val now = Calendar.getInstance()
         val baseDate = EventStore.nextOccurrenceCalendar(e, now)
@@ -41,7 +42,7 @@ object AlarmScheduler {
                 sameDayCal.add(Calendar.YEAR, 1)
             }
             if (sameDayCal.timeInMillis > now.timeInMillis) {
-                setExactAlarm(ctx, e.id, isDayBefore = false, triggerMs = sameDayCal.timeInMillis)
+                setReliableAlarm(ctx, e.id, isDayBefore = false, triggerMs = sameDayCal.timeInMillis)
             }
         }
 
@@ -58,14 +59,14 @@ object AlarmScheduler {
                 beforeCal.add(Calendar.YEAR, 1)
             }
             if (beforeCal.timeInMillis > now.timeInMillis) {
-                setExactAlarm(ctx, e.id, isDayBefore = true, triggerMs = beforeCal.timeInMillis)
+                setReliableAlarm(ctx, e.id, isDayBefore = true, triggerMs = beforeCal.timeInMillis)
             }
         }
     }
 
     fun scheduleSnooze(ctx: Context, eventId: Long, isDayBefore: Boolean, delayMinutes: Int = 60) {
         val triggerMs = System.currentTimeMillis() + delayMinutes * 60_000L
-        setExactAlarm(ctx, eventId, isDayBefore, triggerMs)
+        setReliableAlarm(ctx, eventId, isDayBefore, triggerMs)
     }
 
     fun cancelForEvent(ctx: Context, eventId: Long) {
@@ -74,22 +75,44 @@ object AlarmScheduler {
         am.cancel(makePendingIntent(ctx, eventId, true))
     }
 
-    private fun setExactAlarm(ctx: Context, eventId: Long, isDayBefore: Boolean, triggerMs: Long) {
+    /**
+     * Uses AlarmManager.setAlarmClock() — highest priority real-time alarm clock API.
+     * Bypasses Doze mode & most OEM background throttlers (XOS/HiOS/MIUI/ColorOS).
+     */
+    private fun setReliableAlarm(ctx: Context, eventId: Long, isDayBefore: Boolean, triggerMs: Long) {
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pi = makePendingIntent(ctx, eventId, isDayBefore)
+        val showIntent = PendingIntent.getActivity(
+            ctx,
+            ((eventId % 100_000_000L) * 10L + 5L).toInt(),
+            Intent(ctx, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
             } else {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+                val info = AlarmManager.AlarmClockInfo(triggerMs, showIntent)
+                am.setAlarmClock(info, pi)
             }
         } catch (_: SecurityException) {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+            try {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+            } catch (_: Exception) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+            }
+        } catch (_: Exception) {
+            try {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+            } catch (_: Exception) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+            }
         }
     }
 
     private fun makePendingIntent(ctx: Context, eventId: Long, isDayBefore: Boolean): PendingIntent {
         val intent = Intent(ctx, AlarmReceiver::class.java).apply {
+            action = "com.joy.dateping.FIRE_${eventId}_${if (isDayBefore) 1 else 0}"
             putExtra(EXTRA_EVENT_ID, eventId)
             putExtra(EXTRA_IS_DAY_BEFORE, isDayBefore)
         }
